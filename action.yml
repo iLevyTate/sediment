@@ -39,6 +39,9 @@ inputs:
   lanes:
     description: Maximum bands in the section.
     default: '12'
+  ignore:
+    description: Repository-relative paths or globs to exclude, one per line.
+    default: ''
   json:
     description: Also write the full datasets as JSON.
     default: 'false'
@@ -102,9 +105,17 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+        IGNORE: ${{ inputs.ignore }}
       run: |
         set -euo pipefail
         args=(--repo . --out "${{ inputs.output }}" --lanes "${{ inputs.lanes }}")
+        while IFS= read -r pattern; do
+          pattern="${pattern#"${pattern%%[![:space:]]*}"}"
+          pattern="${pattern%"${pattern##*[![:space:]]}"}"
+          if [[ -n "$pattern" ]]; then
+            args+=("--ignore=$pattern")
+          fi
+        done <<< "$IGNORE"
         [ "${{ inputs.json }}" = "true" ] && args+=(--json)
         if [ "${{ inputs.video }}" = "true" ] || [ "${{ inputs.gif }}" = "true" ]; then
           args+=(--video --seconds "${{ inputs.seconds }}" --fps "${{ inputs.fps }}"

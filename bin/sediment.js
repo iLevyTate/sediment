@@ -26,6 +26,7 @@ const USAGE = `sediment. Turn a git repository's history into a stratigraphic fi
 Options
   --repo PATH        repository to read (default: current directory)
   --out DIR          output directory (default: .sediment)
+  --ignore GLOB      exclude a repo-relative path or glob (repeatable)
   --video            also record an mp4 (needs playwright + ffmpeg)
   --gif              also write a gif alongside the mp4
   --gif-width N      gif width in pixels (default 900)
@@ -48,6 +49,7 @@ function parseArgs(argv) {
     command: 'build',
     repo: process.cwd(),
     out: '.sediment',
+    ignore: [],
     video: false,
     gif: false,
     seconds: 30,
@@ -67,7 +69,14 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--repo') o.repo = argv[(i += 1)];
     else if (a === '--out') o.out = argv[(i += 1)];
-    else if (a === '--video') o.video = true;
+    else if (a === '--ignore' || a.startsWith('--ignore=')) {
+      const glob = a === '--ignore' ? argv[(i += 1)] : a.slice('--ignore='.length);
+      if (!glob?.trim() || (a === '--ignore' && glob.startsWith('-'))) {
+        process.stderr.write('sediment: --ignore requires a path or glob\n');
+        process.exit(2);
+      }
+      o.ignore.push(glob);
+    } else if (a === '--video') o.video = true;
     else if (a === '--gif') {
       o.gif = true;
       o.video = true;
@@ -150,6 +159,7 @@ async function main() {
   log(`reading ${repoName(repoRoot)} at ${repoRoot}`);
   const data = extract({
     repoRoot,
+    ignore: opts.ignore,
     snapshotDays: opts.snapshotDays,
     maxLanes: opts.lanes,
     log,

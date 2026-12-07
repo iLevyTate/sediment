@@ -42,6 +42,9 @@ jobs:
       - name: The GitHub source path, against fixtures rather than the network
         run: node test/github-fixture.mjs . /tmp/web.html
 
+      - name: Check path exclusions
+        run: node --test test/ignore-paths.mjs
+
       - name: Assemble the static site
         run: |
           node bin/sediment.js web-assets --out _site
@@ -56,3 +59,32 @@ jobs:
             test -s "$f" || { echo "app.js imports missing $f"; exit 1; }
           done
           echo "root site paths ok"
+
+      - name: Render with the Action's ignore input
+        uses: ./
+        with:
+          output: .sediment/filtered
+          json: 'true'
+          ignore: |
+            assets/
+            **/*.yml
+
+      - name: Check the Action's filtered output
+        run: |
+          node --input-type=commonjs <<'NODE'
+            const assert = require('node:assert/strict');
+          const baseline = require('./.sediment/data/meta.json');
+          const filtered = require('./.sediment/filtered/data/meta.json');
+          const baselineFiles = require('./.sediment/data/files.json');
+          const filteredFiles = require('./.sediment/filtered/data/files.json');
+          const { rows } = require('./.sediment/filtered/data/file-events.json');
+          const ignored = (path) => path && (path.startsWith('assets/') || path.endsWith('.yml'));
+
+          assert(baselineFiles.some(({ path, alive }) => alive && path.startsWith('assets/')));
+          assert(baselineFiles.some(({ path, alive }) => alive && path.endsWith('.yml')));
+          assert.equal(filtered.commits, baseline.commits);
+          assert.equal(filtered.filesAlive, baselineFiles.filter(({ path, alive }) =>
+            alive && !ignored(path)).length);
+          assert(!filteredFiles.some(({ path, renamedFrom }) => ignored(path) || ignored(renamedFrom)));
+          assert(!rows.some((row) => ignored(row[2]) || ignored(row[6])));
+          NODE
