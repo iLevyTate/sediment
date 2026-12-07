@@ -24,9 +24,10 @@ const BINARY_SNIFF = 8000;
 export const STATUS_CODES = { A: 0, M: 1, D: 2, R: 3, C: 4, T: 5 };
 
 /** @param {string[]} args @param {string} cwd */
-function git(args, cwd) {
+function git(args, cwd, input) {
   return execFileSync('git', args, {
     cwd,
+    input,
     encoding: 'utf8',
     maxBuffer: 1024 * 1024 * 512,
   });
@@ -65,7 +66,7 @@ function unquotePath(raw) {
 
 export const isoDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
 
-function readCommits(repoRoot) {
+function readCommits(repoRoot, pathspecs) {
   const format = [`${RS}%H`, '%P', '%an', '%ae', '%at', '%cn', '%ce', '%ct', '%s'].join(US);
   const stdout = git(
     [
@@ -77,6 +78,8 @@ function readCommits(repoRoot) {
       '-M',
       '--no-color',
       `--format=${format}`,
+      // Keep every commit in the timeline while limiting its file changes.
+      ...(pathspecs.length ? ['--full-history', '--sparse', '--', ...pathspecs] : []),
     ],
     repoRoot
   );
@@ -179,6 +182,22 @@ function readTree(sha, repoRoot) {
   return tree;
 }
 
+// ls-tree does not accept glob or exclude pathspecs. Diffing from an empty
+// tree lists the same paths and blob IDs with the same filters as the log.
+function readFilteredTree(sha, repoRoot, emptyTree, pathspecs) {
+  const out = git(
+    ['diff-tree', '-r', '-z', '--no-abbrev', '--no-renames', emptyTree, sha, '--', ...pathspecs],
+    repoRoot
+  );
+  const tree = new Map();
+  const entries = out.split('\0');
+  for (let i = 0; i + 1 < entries.length; i += 2) {
+    const [, mode, , blob] = entries[i].split(' ');
+    if (mode !== '160000') tree.set(entries[i + 1], blob);
+  }
+  return tree;
+}
+
 /** Line-count every blob once, streaming in bounded batches. */
 function measureBlobs(shas, repoRoot, onProgress) {
   const unique = [...new Set(shas)].filter((s) => s && s !== NULL_SHA);
@@ -237,12 +256,19 @@ export function repoName(repoRoot) {
 /**
  * @param {object} options
  * @param {string} options.repoRoot
+ * @param {string[]} [options.ignore] repository-relative paths or globs
  * @param {number} [options.snapshotDays]
  * @param {number} [options.maxLanes]
  * @param {(msg: string) => void} [options.log]
  * @returns {object} datasets
  */
-export function extract({ repoRoot, snapshotDays = 7, maxLanes = 12, log = () => {} }) {
+export function extract({
+  repoRoot,
+  ignore = [],
+  snapshotDays = 7,
+  maxLanes = 12,
+  log = () => {},
+}) {
   let shallow = false;
   try {
     shallow = git(['rev-parse', '--is-shallow-repository'], repoRoot).trim() === 'true';
@@ -250,8 +276,13 @@ export function extract({ repoRoot, snapshotDays = 7, maxLanes = 12, log = () =>
     throw new Error(`${repoRoot} is not a git repository`);
   }
 
+  const pathspecs = ignore.map(
+    (glob) => `:(top,glob,exclude)${glob.endsWith('/') ? `${glob}**` : glob}`
+  );
+  if (pathspecs.length) pathspecs.unshift(':(top,glob)**');
+
   log('reading git log...');
-  const raw = readCommits(repoRoot);
+  const raw = readCommits(repoRoot, pathspecs);
   if (raw.length === 0) throw new Error('this repository has no commits');
   const tags = readTags(repoRoot);
 
@@ -270,8 +301,17 @@ export function extract({ repoRoot, snapshotDays = 7, maxLanes = 12, log = () =>
   });
 
   log(`reading ${anchorIndexes.size} tree anchors...`);
+  const emptyTree = pathspecs.length
+    ? git(['hash-object', '-t', 'tree', '--stdin'], repoRoot, '').trim()
+    : null;
   const anchorTrees = new Map();
-  for (const i of anchorIndexes) anchorTrees.set(i, readTree(raw[i].sha, repoRoot));
+  for (const i of anchorIndexes) {
+    const sha = raw[i].sha;
+    const tree = emptyTree
+      ? readFilteredTree(sha, repoRoot, emptyTree, pathspecs)
+      : readTree(sha, repoRoot);
+    anchorTrees.set(i, tree);
+  }
 
   const wanted = [];
   for (const c of raw) for (const ev of c.rawEvents) wanted.push(ev.dstSha);

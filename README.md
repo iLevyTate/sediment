@@ -44,6 +44,16 @@ Options worth knowing: `--out DIR` chooses where things land, `--json` writes th
 datasets alongside the page, `--lanes N` changes how many bands the section is split into, and
 `--seconds N` sets how long the deposition runs in the video. `npx github:iLevyTate/sediment --help` lists the rest.
 
+Use `--ignore` once per path or glob to leave files out of the film and JSON datasets.
+
+```bash
+npx github:iLevyTate/sediment --ignore docs/ --ignore '**/*.lock'
+```
+
+Patterns are case-sensitive and relative to the repository root. A trailing `/` excludes
+everything inside that directory, `*` stays within one path segment, and `**` can span
+directories. Commits that only touch ignored files stay on the timeline with zero file changes.
+
 ## Keeping it current in your README
 
 The action renders in CI and force-pushes the result to a branch, so a plain image link in your
@@ -66,8 +76,14 @@ jobs:
         with:
           video: 'true'
           gif: 'true'
+          ignore: |
+            docs/
+            **/*.lock
           publish-branch: sediment
 ```
+
+The optional `ignore` input uses the same patterns as the CLI, one per line. Blank lines and
+surrounding whitespace are skipped.
 
 Then in your README:
 
