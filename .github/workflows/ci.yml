@@ -71,13 +71,20 @@ jobs:
 
       - name: Check the Action's filtered output
         run: |
-          node --input-type=commonjs -e "
+          node --input-type=commonjs <<'NODE'
             const assert = require('node:assert/strict');
-            const baseline = require('./.sediment/data/meta.json');
-            const filtered = require('./.sediment/filtered/data/meta.json');
-            const { rows } = require('./.sediment/filtered/data/file-events.json');
-            assert.equal(filtered.commits, baseline.commits);
-            assert(filtered.filesAlive < baseline.filesAlive);
-            assert(rows.every((row) => [row[2], row[6]].every((path) =>
-              !path || (!path.startsWith('assets/') && !path.endsWith('.yml')))));
-          "
+          const baseline = require('./.sediment/data/meta.json');
+          const filtered = require('./.sediment/filtered/data/meta.json');
+          const baselineFiles = require('./.sediment/data/files.json');
+          const filteredFiles = require('./.sediment/filtered/data/files.json');
+          const { rows } = require('./.sediment/filtered/data/file-events.json');
+          const ignored = (path) => path && (path.startsWith('assets/') || path.endsWith('.yml'));
+
+          assert(baselineFiles.some(({ path, alive }) => alive && path.startsWith('assets/')));
+          assert(baselineFiles.some(({ path, alive }) => alive && path.endsWith('.yml')));
+          assert.equal(filtered.commits, baseline.commits);
+          assert.equal(filtered.filesAlive, baselineFiles.filter(({ path, alive }) =>
+            alive && !ignored(path)).length);
+          assert(!filteredFiles.some(({ path, renamedFrom }) => ignored(path) || ignored(renamedFrom)));
+          assert(!rows.some((row) => ignored(row[2]) || ignored(row[6])));
+          NODE
